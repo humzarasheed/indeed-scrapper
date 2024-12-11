@@ -1,163 +1,213 @@
 import { AppDataSource } from "../config/typeorm.config";
 import { Job } from "../entities/Job";
 import { Company } from "../entities/Company";
-import puppeteer from "puppeteer";
+import { Keyword } from "../entities/Keyword";
+import { JobLink } from "../entities/JobLink";
+import { JobKeyword } from "../entities/JobKeyword";
+import { LessThan } from "typeorm";
+import puppeteer, { Browser, Page } from "puppeteer";
 
 const BASE_URL = "https://www.indeed.com/";
+const SCRAPE_DELAY_MS = 60000;
+const JOB_FETCH_WINDOW_HOURS = 24;
 
-async function fetchJobs(pageNum: number = 0) {
-  const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
+const BROWSER_CONFIG = {
+  headless: true,
+  args: ["--no-sandbox", "--disable-setuid-sandbox"],
+};
+
+const HEADERS = {
+  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/87.0.4280.88 Safari/537.36",
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/apng,*/*;q=0.8",
+  "Accept-Encoding": "gzip, deflate, br",
+  "Accept-Language": "en-US,en;q=0.9",
+  Connection: "keep-alive",
+  Referer: BASE_URL,
+  "Upgrade-Insecure-Requests": "1",
+  "Sec-Fetch-Dest": "document",
+  "Sec-Fetch-Mode": "navigate",
+  "Sec-Fetch-Site": "none",
+  "Sec-Fetch-User": "?1",
+};
+
+interface JobDetails {
+  title: string;
+  companyName: string;
+  location: string;
+  jobApplyLink: string;
+  jobMeta: string;
+  description: string;
+}
+
+async function initBrowser(): Promise<Browser> {
+  return await puppeteer.launch(BROWSER_CONFIG);
+}
+
+async function initPage(browser: Browser): Promise<Page> {
   const page = await browser.newPage();
+  await page.setExtraHTTPHeaders(HEADERS);
+  return page;
+}
 
-  await page.setExtraHTTPHeaders({
-    "User-Agent":
-      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/87.0.4280.88 Safari/537.36",
-    Accept:
-      "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/apng,*/*;q=0.8",
-    "Accept-Encoding": "gzip, deflate, br",
-    "Accept-Language": "en-US,en;q=0.9",
-    Connection: "keep-alive",
-    Referer: BASE_URL,
-    "Upgrade-Insecure-Requests": "1",
-    "Sec-Fetch-Dest": "document",
-    "Sec-Fetch-Mode": "navigate",
-    "Sec-Fetch-Site": "none",
-    "Sec-Fetch-User": "?1",
-  });
+function getRepositories() {
+  return {
+    company: AppDataSource.getRepository(Company),
+    job: AppDataSource.getRepository(Job),
+    jobKeyword: AppDataSource.getRepository(JobKeyword),
+    keyword: AppDataSource.getRepository(Keyword),
+    jobLink: AppDataSource.getRepository(JobLink),
+  };
+}
+
+async function getAllKeywords(): Promise<string[]> {
+  const keywordRepo = getRepositories().keyword;
+  const keywords = await keywordRepo.find();
+  const additionalKeywords = ['Do Not', 'TS', 'SCI', 'Polygraph', 'DoD 8570', 'Secret Clearance'];
+  return [...keywords.map(keyword => keyword.name), ...additionalKeywords];
+}
+
+// scrape links
+async function fetchJobLinks(pageNum: number = 0): Promise<string[]> {
+  const browser = await initBrowser();
+  const page = await initPage(browser);
 
   try {
-    await page.goto(`${BASE_URL}jobs?q=software+developer&start=${pageNum}`, {
-      waitUntil: "networkidle2",
-    });
-    console.log("Page loaded", pageNum);
+    const keywordRepo = getRepositories().keyword;
+    const keywords = await keywordRepo.find();
+    const searchQuery = keywords.map((keyword) => keyword.name).join(" OR ");
+    const searchUrl = `${BASE_URL}jobs?q=${searchQuery}&start=${pageNum}&l=United+States&sc=0kf:attr(DSQF7)jt(contract);`;
 
-    const jobLinks: string[] = await page.evaluate(() => {
-      const links = Array.from(
-        document.querySelectorAll(".resultContent a.jcs-JobTitle")
-      ).map((anchor) => (anchor as HTMLAnchorElement).href);
-      return links;
-    });
+    await page.goto(searchUrl, { waitUntil: "networkidle2" });
 
-    return jobLinks;
+    return await page.evaluate(() => 
+      Array.from(document.querySelectorAll(".resultContent a.jcs-JobTitle"))
+        .map((anchor) => (anchor as HTMLAnchorElement).href)
+    );
   } catch (error) {
-    console.error("Error during scraping:", error);
+    console.error("Error fetching job links:", error);
+    return [];
   } finally {
     await browser.close();
   }
 }
 
-async function fetchJobDetails(url: string) {
-  const browser = await puppeteer.launch({
-    headless: true,
-    args: ["--proxy-server=socks5://82.196.11.105:1080", '--no-sandbox', '--disable-setuid-sandbox'],
-  });
-  const page = await browser.newPage();
-
-  await page.setExtraHTTPHeaders({
-    "User-Agent":
-      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/87.0.4280.88 Safari/537.36",
-    Accept:
-      "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/apng,*/*;q=0.8",
-    "Accept-Encoding": "gzip, deflate, br",
-    "Accept-Language": "en-US,en;q=0.9",
-    Connection: "keep-alive",
-    Referer: BASE_URL,
-    "Upgrade-Insecure-Requests": "1",
-    "Sec-Fetch-Dest": "document",
-    "Sec-Fetch-Mode": "navigate",
-    "Sec-Fetch-Site": "none",
-    "Sec-Fetch-User": "?1",
-  });
+// scrape single job details
+async function scrapeJobDetails(url: string): Promise<JobDetails | null> {
+  const browser = await initBrowser();
+  const page = await initPage(browser);
+  const jobId = new URL(url).searchParams.get("jk");
 
   try {
-    await page.goto(url, { waitUntil: "networkidle2" });
-    const pageContent = await page.content();
-    // console.log('pageContent........', pageContent);
+    await page.goto(`${BASE_URL}viewjob?jk=${jobId}`, { waitUntil: "networkidle2" });
 
-    const jobDetails = await page.evaluate(() => {
-      const title =
-        document
-          .querySelector('h1 span[data-testid="jobsearch-JobInfoHeader-title"]')
-          ?.textContent?.trim() || "";
-      const companyName =
-        document
-          .querySelector('div[data-testid="inlineHeader-companyName"] a')
-          ?.textContent?.trim() || "";
-      const location =
-        document
-          .querySelector('div[data-testid="inlineHeader-companyLocation"] div')
-          ?.textContent?.trim() || "";
-      const jobApplyLink =
-        document
-          .querySelector("div#applyButtonLinkContainer a")
-          ?.getAttribute("href") || "";
-      const salary =
-        document
-          .querySelector("div#salaryInfoAndJobType span")
-          ?.textContent?.trim() || "";
-      const description = Array.from(
-        document.querySelectorAll("div#jobDescriptionText p")
-      )
-        .map((p) => p.textContent?.trim() || "")
-        .join("\n");
-
-      return {
-        title,
-        companyName,
-        location,
-        jobApplyLink,
-        salary,
-        description,
-      };
-    });
-
-    return jobDetails;
+    return await page.evaluate(() => ({
+      title: document.querySelector('h1[data-testid="jobsearch-JobInfoHeader-title"] span')?.textContent?.trim() || "",
+      companyName: document.querySelector('div[data-testid="inlineHeader-companyName"] a')?.textContent?.trim() || "",
+      location: document.querySelector('div[data-testid="inlineHeader-companyLocation"] div')?.textContent?.trim() || "",
+      jobApplyLink: document.querySelector("div#applyButtonLinkContainer button")?.getAttribute("href") || "",
+      jobMeta: document.querySelector("div#salaryInfoAndjobMeta span, div#salaryInfoAndJobType span")?.textContent?.trim() || "",
+      description: document.getElementById('jobDescriptionText')?.textContent || "",
+    }));
   } catch (error) {
-    console.error("Error during scraping:", error);
+    console.error("Error scraping job details:", error);
+    return null;
   } finally {
     await browser.close();
   }
 }
 
-async function saveJob(jobData: any) {
-  const { title, companyName, location, jobApplyLink, salary, description } =
-    jobData;
-  const companyRepo = AppDataSource.getRepository(Company);
-  const jobRepo = AppDataSource.getRepository(Job);
-
-  let company = await companyRepo.findOne({ where: { name: companyName } });
+async function saveJobDetails(jobData: JobDetails, jobLink: string): Promise<Job> {
+  const { company: companyRepo, job: jobRepo, jobKeyword: jobKeywordRepo } = getRepositories();
+  
+  let company = await companyRepo.findOne({ where: { name: jobData.companyName } });
   if (!company) {
-    company = companyRepo.create({ name: companyName });
+    company = companyRepo.create({ name: jobData.companyName });
     await companyRepo.save(company);
   }
 
   const job = jobRepo.create({
-    title,
-    location,
-    description,
+    ...jobData,
     company,
-    salary,
-    jobApplyLink,
+    jobLink,
   });
+  const savedJob = await jobRepo.save(job);
 
-  await jobRepo.save(job);
-}
+  const keywords = await getAllKeywords();
+  const keywordCounts = keywords
+    .map(keyword => ({
+      keyword,
+      count: (jobData.description.match(new RegExp(keyword, 'gi')) || []).length,
+      job: savedJob,
+    }))
+    .filter(item => item.count > 0);
 
-export async function scrapeJobs() {
-  await AppDataSource.initialize();
-
-  for (let page = 0; page < 1; page++) {
-    const jobLinks = await fetchJobs(page);
-    console.log("jobLinks.....", jobLinks);
-    if (jobLinks && jobLinks.length > 0) {
-      for (const link of jobLinks) {
-        const jobData = await fetchJobDetails(link);
-        // console.log('job details leaded....', jobData);
-        await saveJob(jobData);
-        return;
-      }
-    }
+  if (keywordCounts.length > 0) {
+    await jobKeywordRepo.save(keywordCounts);
   }
 
-  await AppDataSource.destroy();
+  return savedJob;
+}
+
+async function processUnfetchedJobs(): Promise<void> {
+  const jobLinkRepo = getRepositories().jobLink;
+  const cutoffDate = new Date();
+  cutoffDate.setHours(cutoffDate.getHours() - JOB_FETCH_WINDOW_HOURS);
+  
+  const unfetchedLinks = await jobLinkRepo.find({
+    where: {
+      created_at: LessThan(cutoffDate),
+      isFetched: false
+    }
+  });
+
+  for (const link of unfetchedLinks) {
+    const jobDetails = await scrapeJobDetails(link.link);
+    if (jobDetails) {
+      await saveJobDetails(jobDetails, link.link);
+      link.isFetched = true;
+      await jobLinkRepo.save(link);
+      await new Promise(resolve => setTimeout(resolve, SCRAPE_DELAY_MS));
+    }
+  }
+}
+
+async function saveJobLinks(links: string[]): Promise<void> {
+  const jobLinkRepo = getRepositories().jobLink;
+  const linkEntities = links.map(link => ({ link }));
+  
+  await jobLinkRepo
+    .createQueryBuilder()
+    .insert()
+    .into(JobLink)
+    .values(linkEntities)
+    .orIgnore()
+    .execute();
+}
+
+export async function scrapeJobs(): Promise<void> {
+  try {
+    await AppDataSource.initialize();
+
+    let pageNum = 0;
+    let allJobLinks: string[] = [];
+    let currentPageLinks: string[] = [];
+
+    do {
+      currentPageLinks = await fetchJobLinks(pageNum) || [];
+      allJobLinks = allJobLinks.concat(currentPageLinks);
+      pageNum += currentPageLinks.length;
+      
+      if (currentPageLinks.length > 0) {
+        await new Promise(resolve => setTimeout(resolve, SCRAPE_DELAY_MS));
+      }
+    } while (currentPageLinks.length > 0);
+
+    console.log(`Total job links found: ${allJobLinks.length}`);
+    await saveJobLinks(allJobLinks);
+    await processUnfetchedJobs();
+  } catch (error) {
+    console.error("Error in scraping process:", error);
+  } finally {
+    await AppDataSource.destroy();
+  }
 }

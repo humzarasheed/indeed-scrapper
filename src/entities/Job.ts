@@ -1,5 +1,6 @@
-import { Entity, Column, PrimaryGeneratedColumn, ManyToOne } from 'typeorm';
+import { Entity, Column, PrimaryGeneratedColumn, ManyToOne, OneToMany } from 'typeorm';
 import { Company } from './Company';
+import { JobKeyword } from './JobKeyword';
 
 @Entity()
 export class Job {
@@ -13,7 +14,10 @@ export class Job {
     location: string;
 
     @Column()
-    salary: string;
+    jobMeta: string;
+
+    @Column()
+    jobLink: string;
 
     @Column()
     jobApplyLink: string;
@@ -23,4 +27,7 @@ export class Job {
 
     @ManyToOne(() => Company, (company) => company.jobs)
     company: Company;
+
+    @OneToMany(() => JobKeyword, (keyword) => keyword.job)
+    keywords: JobKeyword[];
 }
