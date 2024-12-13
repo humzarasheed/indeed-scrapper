@@ -67,15 +67,20 @@ async function getAllKeywords(): Promise<string[]> {
 }
 
 // scrape links
-async function fetchJobLinks(pageNum: number = 0): Promise<string[]> {
+async function fetchJobLinks(startFrom: number = 0): Promise<string[]> {
   const browser = await initBrowser();
   const page = await initPage(browser);
+
+  // to be removed later, using for testing now...
+  if(startFrom > 20) {
+    return [];
+  }
 
   try {
     const keywordRepo = getRepositories().keyword;
     const keywords = await keywordRepo.find();
     const searchQuery = keywords.map((keyword) => keyword.name).join(" OR ");
-    const searchUrl = `${BASE_URL}jobs?q=${searchQuery}&start=${pageNum}&l=United+States&sc=0kf:attr(DSQF7)jt(contract);`;
+    const searchUrl = `${BASE_URL}jobs?q=${searchQuery}&start=${startFrom}&l=United+States&sc=0kf:attr(DSQF7)jt(contract);`;
 
     await page.goto(searchUrl, { waitUntil: "networkidle2" });
 
@@ -188,14 +193,14 @@ export async function scrapeJobs(): Promise<void> {
   try {
     await AppDataSource.initialize();
 
-    let pageNum = 0;
+    let startFrom = 0;
     let allJobLinks: string[] = [];
     let currentPageLinks: string[] = [];
 
     do {
-      currentPageLinks = await fetchJobLinks(pageNum) || [];
+      currentPageLinks = await fetchJobLinks(startFrom) || [];
       allJobLinks = allJobLinks.concat(currentPageLinks);
-      pageNum += currentPageLinks.length;
+      startFrom += currentPageLinks.length;
       
       if (currentPageLinks.length > 0) {
         await new Promise(resolve => setTimeout(resolve, SCRAPE_DELAY_MS));

@@ -1,6 +1,6 @@
 import { AppDataSource } from "./config/typeorm.config";
 import app from "./app";
-// import "./jobs/dailyScrapeJob";
+import "./jobs/dailyScrapeJob";
 import os from "os";
 
 const PORT = 3000;

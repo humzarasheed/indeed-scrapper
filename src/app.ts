@@ -5,6 +5,7 @@ import userRoutes from "./routes/userRoutes";
 import scraperRoutes from "./routes/scraperRoutes";
 import keywordRoutes from "./routes/keywordRoutes";
 import jobRoutes from "./routes/jobRoutes";
+import webhookRoutes from "./routes/webhookRoutes";
 
 const app = express();
 
@@ -15,5 +16,6 @@ app.use("/api/users", userRoutes);
 app.use("/api/scraper", scraperRoutes);
 app.use("/api/keyword", keywordRoutes);
 app.use("/api/jobs", jobRoutes);
+app.use("/api/webhook", webhookRoutes);
 
 export default app;
