@@ -84,6 +84,8 @@ async function fetchJobLinks(startFrom: number = 0): Promise<string[]> {
 
     await page.goto(searchUrl, { waitUntil: "networkidle2" });
 
+    console.log('page loaded', startFrom, page.content);
+
     return await page.evaluate(() => 
       Array.from(document.querySelectorAll(".resultContent a.jcs-JobTitle"))
         .map((anchor) => (anchor as HTMLAnchorElement).href)
@@ -199,6 +201,7 @@ export async function scrapeJobs(): Promise<void> {
 
     do {
       currentPageLinks = await fetchJobLinks(startFrom) || [];
+      console.log('current job links.....', currentPageLinks);
       allJobLinks = allJobLinks.concat(currentPageLinks);
       startFrom += currentPageLinks.length;
       
