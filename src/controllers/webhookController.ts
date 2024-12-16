@@ -1,23 +1,28 @@
 import { Request, Response } from 'express';
-import { exec } from 'child_process';
+import { spawn } from 'child_process';
+import path from 'path';
 
 export const pullCode = async (req: Request, res: Response) => {
   const payload: { ref: string } = req.body;
 
   if (payload.ref === 'refs/heads/main') {
-    exec('git pull origin main', { cwd: '/path/to/your/repo' }, (error, stdout, stderr) => {
-      if (error) {
-        console.error(`exec error: ${error}`);
-        return res.status(500).send('Failed to update code');
-      }
+    const repoPath = path.join(__dirname, '..', '..');
+    const gitPull = spawn('git', ['pull', 'origin', 'main'], { cwd: repoPath });
 
-      // optional
-      // exec('pm2 restart all', (err, out, errOut) => {
-      //   if (err) {
-      //     console.error(`pm2 restart error: ${err}`);
-      //   }
-      //   res.status(200).send('Code updated and app restarted');
-      // });
+    gitPull.stdout.on('data', (data) => {
+      console.log(`stdout: ${data}`);
+    });
+
+    gitPull.stderr.on('data', (data) => {
+      console.error(`stderr: ${data}`);
+    });
+
+    gitPull.on('close', (code) => {
+      if (code === 0) {
+        res.status(200).send('Code updated successfully');
+      } else {
+        res.status(500).send('Failed to update code');
+      }
     });
   } else {
     res.status(200).send('No action taken');
