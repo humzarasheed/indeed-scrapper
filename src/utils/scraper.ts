@@ -111,7 +111,7 @@ async function scrapeJobDetails(url: string): Promise<JobDetails | null> {
       title: document.querySelector('h1[data-testid="jobsearch-JobInfoHeader-title"] span')?.textContent?.trim() || "",
       companyName: document.querySelector('div[data-testid="inlineHeader-companyName"] a')?.textContent?.trim() || "",
       location: document.querySelector('div[data-testid="inlineHeader-companyLocation"] div')?.textContent?.trim() || "",
-      jobApplyLink: document.querySelector("div#applyButtonLinkContainer button")?.getAttribute("href") || "",
+      jobApplyLink: document.querySelector("div#applyButtonLinkContainer button")?.getAttribute("href") || document.querySelector("span[data-testid='indeed-apply-widget']")?.getAttribute("data-indeed-apply-joburl") || "",
       jobMeta: document.querySelector("div#salaryInfoAndjobMeta span, div#salaryInfoAndJobType span")?.textContent?.trim() || "",
       description: document.getElementById('jobDescriptionText')?.textContent || "",
     }));
@@ -193,7 +193,6 @@ async function saveJobLinks(links: string[]): Promise<void> {
 
 export async function scrapeJobs(): Promise<void> {
   try {
-    await AppDataSource.initialize();
 
     let startFrom = 0;
     let allJobLinks: string[] = [];
@@ -212,10 +211,9 @@ export async function scrapeJobs(): Promise<void> {
 
     console.log(`Total job links found: ${allJobLinks.length}`);
     await saveJobLinks(allJobLinks);
+    console.log('job links saved........');
     await processUnfetchedJobs();
   } catch (error) {
     console.error("Error in scraping process:", error);
-  } finally {
-    await AppDataSource.destroy();
   }
 }
