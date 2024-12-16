@@ -109,7 +109,7 @@ async function scrapeJobDetails(url: string): Promise<JobDetails | null> {
 
     return await page.evaluate(() => ({
       title: document.querySelector('h1[data-testid="jobsearch-JobInfoHeader-title"] span')?.textContent?.trim() || "",
-      companyName: document.querySelector('div[data-testid="inlineHeader-companyName"] a')?.textContent?.trim() || "",
+      companyName: (document.querySelector('div[data-testid="inlineHeader-companyName"] a') as HTMLElement)?.innerText?.trim() || "",
       location: document.querySelector('div[data-testid="inlineHeader-companyLocation"] div')?.textContent?.trim() || "",
       jobApplyLink: document.querySelector("div#applyButtonLinkContainer button")?.getAttribute("href") || document.querySelector("span[data-testid='indeed-apply-widget']")?.getAttribute("data-indeed-apply-joburl") || "",
       jobMeta: document.querySelector("div#salaryInfoAndjobMeta span, div#salaryInfoAndJobType span")?.textContent?.trim() || "",
